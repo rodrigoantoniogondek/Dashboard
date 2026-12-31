@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; overflow: hidden; }
+  body {
+    background: #10181d; color: #edf2f0; padding: 5vh 3.5vw;
+    font-family: Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 2.7vh; line-height: 1.3;
+  }
+  #tela { height: 100%; display: grid; grid-template-columns: 1.1fr 1fr; grid-template-rows: minmax(0, 1fr) auto; grid-column-gap: 4vw; grid-row-gap: 3vh; }
+  #moedas { grid-column: 1 / -1; border-top: 1px solid #2c3a40; padding-top: 2vh; }
+  #cotacoes { display: flex; justify-content: space-between; }
+  #cotacoes b { font-size: 3.6vh; font-weight: 500; margin-right: .6vw; }
+  #cotacoes .sobe { color: #7fd6a0; }
+  #cotacoes .desce { color: #ff9a8b; }
+  #fonte { font-size: 2.1vh; margin-top: .6vh; }
+  body.com-kuma #tela { grid-template-columns: 1fr 1fr 1fr; grid-column-gap: 2.5vw; }
+  .col { min-width: 0; min-height: 0; display: flex; flex-direction: column; justify-content: space-between; }
+  .fraco { color: #9fb0b3; }
+  #hora { font-size: 20vh; font-weight: 300; line-height: 1; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+  body.com-kuma #hora { font-size: 17vh; }
+  #data { font-size: 3.8vh; margin-top: 1vh; }
+  body.com-kuma #data { font-size: 3.1vh; }
+  #agora { display: flex; align-items: center; }
+  #temp { font-size: 13vh; font-weight: 300; line-height: 1; margin-right: 2vw; }
+  body.com-kuma #temp { font-size: 10vh; }
+  #cond { font-size: 3.4vh; }
+  #dias { display: flex; justify-content: space-between; border-top: 1px solid #2c3a40; padding-top: 2vh; }
+  #dias b { display: block; font-weight: 500; }
+  #dias .max { font-size: 3.6vh; }
+  #dias .chuva { color: #7cc4e8; }
+  h2 { font-size: 3.4vh; font-weight: 500; margin-bottom: 1.5vh; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: center; }
+  th { font-weight: 400; color: #9fb0b3; height: 4.2vh; }
+  td { height: 5.7vh; font-size: 3vh; }
+  td.fer { color: #ffc857; font-weight: 700; }
+  td.hoje span { display: inline-block; min-width: 5vh; line-height: 5vh; border-radius: 1vh; background: #ffc857; color: #10181d; font-weight: 700; }
+  #feriados div { display: flex; padding: .5vh 0; }
+  #feriados b { color: #ffc857; font-weight: 500; width: 13vh; flex: none; }
+  #kuma { display: none; }
+  body.com-kuma #kuma { display: flex; }
+  #kuma iframe { flex: 1; width: 100%; border: 0; border-radius: 1vh; background: #fff; }
+</style>
+</head>
+<body>
+<div id="tela">
+  <div class="col">
+    <div><div id="hora">--:--</div><div id="data"></div></div>
+    <div id="agora"><div id="temp">--°</div><div><div id="cond">Carregando previsão</div><div id="local" class="fraco"></div></div></div>
+    <div id="dias"></div>
+  </div>
+  <div class="col">
+    <div><h2 id="mes"></h2><table id="cal"></table></div>
+    <div><h2>Próximos feriados</h2><div id="feriados" class="fraco">Carregando feriados</div></div>
+  </div>
+  <div class="col" id="kuma"></div>
+  <div id="moedas"><div id="cotacoes" class="fraco">Carregando cotações</div><div id="fonte" class="fraco"></div></div>
+</div>
+<script>
+// ---------- CONFIGURAÇÃO ----------
+// Também aceita pela URL: ?cidade=Curitiba&kuma=https://exemplo/status/ti
+// Se houver cidades com o mesmo nome, use ?lat=-25.43&lon=-49.27&cidade=Curitiba
+var CONFIG = {
+  cidade: 'São Paulo',
+  lat: null,
+  lon: null,
+  kuma: ''            // URL da status page do Uptime Kuma (vazio = não mostra)
+};
+// ----------------------------------
+var q = new URLSearchParams(location.search);
+['cidade', 'lat', 'lon', 'kuma'].forEach(function (k) { if (q.get(k)) CONFIG[k] = q.get(k); });
+
+var $ = function (id) { return document.getElementById(id); };
+var DIAS = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+var MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+var feriados = {}, diaAtual = '', lugar = null;
+
+function p2(n) { return (n < 10 ? '0' : '') + n; }
+function iso(d) { return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()); }
+function el(tag, txt, cls) { var e = document.createElement(tag); if (txt != null) e.textContent = txt; if (cls) e.className = cls; return e; }
+function maiuscula(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+function json(u) { return fetch(u).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }); }
+
+function condicao(c) {
+  if (c === 0) return 'Céu limpo';
+  if (c <= 2) return 'Parcialmente nublado';
+  if (c === 3) return 'Nublado';
+  if (c <= 48) return 'Neblina';
+  if (c <= 57) return 'Garoa';
+  if (c <= 67) return 'Chuva';
+  if (c <= 77) return 'Neve';
+  if (c <= 82) return 'Pancadas de chuva';
+  if (c <= 86) return 'Neve';
+  return 'Trovoadas';
+}
+
+function relogio() {
+  var d = new Date();
+  $('hora').textContent = p2(d.getHours()) + ':' + p2(d.getMinutes());
+  if (iso(d) !== diaAtual) {
+    diaAtual = iso(d);
+    $('data').textContent = maiuscula(DIAS[d.getDay()]) + ', ' + d.getDate() + ' de ' + MESES[d.getMonth()];
+    calendario(); buscarFeriados();
+  }
+  // Desloca a imagem alguns pixels a cada minuto para poupar o monitor
+  var m = d.getMinutes();
+  $('tela').style.transform = 'translate(' + (m % 5 - 2) * 2 + 'px,' + (Math.floor(m / 5) % 5 - 2) * 2 + 'px)';
+}
+
+function calendario() {
+  var h = new Date(), a = h.getFullYear(), m = h.getMonth();
+  $('mes').textContent = maiuscula(MESES[m]) + ' de ' + a;
+  var t = $('cal'); t.textContent = '';
+  var tr = el('tr'); ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].forEach(function (x) { tr.appendChild(el('th', x)); }); t.appendChild(tr);
+  var ini = new Date(a, m, 1).getDay(), fim = new Date(a, m + 1, 0).getDate();
+  for (var i = 1 - ini; i <= fim;) {
+    tr = el('tr');
+    for (var c = 0; c < 7; c++, i++) {
+      var td = el('td');
+      if (i > 0 && i <= fim) {
+        td.appendChild(el('span', i));
+        if (feriados[iso(new Date(a, m, i))]) td.classList.add('fer');
+        if (i === h.getDate()) td.classList.add('hoje');
+      }
+      tr.appendChild(td);
+    }
+    t.appendChild(tr);
+  }
+}
+
+function buscarFeriados() {
+  var a = new Date().getFullYear();
+  Promise.all([a, a + 1].map(function (x) { return json('https://brasilapi.com.br/api/feriados/v1/' + x); })).then(function (r) {
+    feriados = {};
+    r[0].concat(r[1]).forEach(function (f) { feriados[f.date] = f.name; });
+    calendario();
+    var box = $('feriados'); box.textContent = ''; box.className = '';
+    Object.keys(feriados).sort().filter(function (d) { return d >= iso(new Date()); }).slice(0, 3).forEach(function (d) {
+      var l = el('div'); l.appendChild(el('b', d.slice(8) + '/' + d.slice(5, 7))); l.appendChild(el('span', feriados[d])); box.appendChild(l);
+    });
+  }).catch(function () {
+    if (!Object.keys(feriados).length) $('feriados').textContent = 'Feriados indisponíveis. Nova tentativa em 10 minutos.';
+    setTimeout(buscarFeriados, 600000);
+  });
+}
+
+function acharLugar() {
+  if (lugar) return Promise.resolve(lugar);
+  if (CONFIG.lat && CONFIG.lon) return Promise.resolve(lugar = { latitude: CONFIG.lat, longitude: CONFIG.lon, name: CONFIG.cidade });
+  return json('https://geocoding-api.open-meteo.com/v1/search?count=10&language=pt&name=' + encodeURIComponent(CONFIG.cidade)).then(function (r) {
+    var br = (r.results || []).filter(function (x) { return x.country_code === 'BR'; });
+    if (!br.length) throw new Error('cidade');
+    return lugar = br[0];
+  });
+}
+
+function previsao() {
+  acharLugar().then(function (l) {
+    $('local').textContent = l.name + (l.admin1 && l.admin1 !== l.name ? ', ' + l.admin1 : '');
+    return json('https://api.open-meteo.com/v1/forecast?latitude=' + encodeURIComponent(l.latitude) + '&longitude=' + encodeURIComponent(l.longitude) +
+      '&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=America%2FSao_Paulo&forecast_days=5');
+  }).then(function (r) {
+    $('temp').textContent = Math.round(r.current.temperature_2m) + '°';
+    $('cond').textContent = condicao(r.current.weather_code);
+    var box = $('dias'); box.textContent = '';
+    r.daily.time.forEach(function (d, i) {
+      var c = el('div');
+      c.appendChild(el('b', i ? maiuscula(DIAS[new Date(d + 'T12:00:00').getDay()].slice(0, 3)) : 'Hoje'));
+      c.appendChild(el('div', Math.round(r.daily.temperature_2m_max[i]) + '°', 'max'));
+      c.appendChild(el('div', Math.round(r.daily.temperature_2m_min[i]) + '°', 'fraco'));
+      var ch = r.daily.precipitation_probability_max[i];
+      c.appendChild(el('div', ch == null ? '' : ch + '%', 'chuva'));
+      box.appendChild(c);
+    });
+  }).catch(function (e) {
+    $('cond').textContent = e.message === 'cidade' ? 'Cidade não encontrada: ' + CONFIG.cidade : 'Previsão sem atualizar';
+  });
+}
+
+// Moedas exibidas: código, nome e quantidade usada na conta (peso argentino vale centavos)
+var MOEDAS = [['USD', 'Dólar', 1], ['EUR', 'Euro', 1], ['GBP', 'Libra', 1], ['ARS', '1.000 pesos arg.', 1000], ['BTC', 'Bitcoin', 1]];
+
+function reais(v) {
+  var casas = v >= 1000 ? 0 : 2;
+  return 'R$ ' + v.toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas });
+}
+
+function mostrarMoedas(lista, fonte) {
+  var box = $('cotacoes'); box.textContent = ''; box.className = '';
+  lista.forEach(function (m) {
+    var c = el('div');
+    c.appendChild(el('div', m.nome, 'fraco'));
+    c.appendChild(el('b', reais(m.valor)));
+    if (isFinite(m.varia)) c.appendChild(el('span', (m.varia > 0 ? '+' : '') + m.varia.toFixed(2).replace('.', ',') + '%', m.varia > 0 ? 'sobe' : m.varia < 0 ? 'desce' : 'fraco'));
+    box.appendChild(c);
+  });
+  $('fonte').textContent = fonte;
+}
+
+function cotacoes() {
+  json('https://economia.awesomeapi.com.br/json/last/' + MOEDAS.map(function (m) { return m[0] + '-BRL'; }).join(',')).then(function (r) {
+    var d = new Date(), lista = MOEDAS.filter(function (m) { return r[m[0] + 'BRL']; }).map(function (m) {
+      var c = r[m[0] + 'BRL'];
+      return { nome: m[1], valor: parseFloat(c.bid) * m[2], varia: parseFloat(c.pctChange) };
+    });
+    if (!lista.length) throw new Error('vazio');
+    mostrarMoedas(lista, 'Cotação comercial e variação do dia, consultadas às ' + p2(d.getHours()) + ':' + p2(d.getMinutes()));
+  }).catch(function () {
+    // Reserva: taxas diárias, sem variação e sem Bitcoin
+    return json('https://open.er-api.com/v6/latest/BRL').then(function (r) {
+      var d = new Date(r.time_last_update_unix * 1000);
+      mostrarMoedas(MOEDAS.filter(function (m) { return r.rates[m[0]]; }).map(function (m) {
+        return { nome: m[1], valor: m[2] / r.rates[m[0]] };
+      }), 'Taxa diária de ' + p2(d.getDate()) + '/' + p2(d.getMonth() + 1) + ', Exchange Rate API');
+    });
+  }).catch(function () {
+    if ($('fonte').textContent) $('fonte').textContent = $('fonte').textContent.replace(/ \(sem atualizar\)$/, '') + ' (sem atualizar)';
+    else $('cotacoes').textContent = 'Cotações indisponíveis. Nova tentativa em 5 minutos.';
+  });
+}
+
+if (/^https?:\/\//i.test(CONFIG.kuma)) {
+  document.body.classList.add('com-kuma');
+  $('kuma').appendChild(el('h2', 'Serviços'));
+  var f = el('iframe'); f.src = CONFIG.kuma; f.title = 'Status dos serviços'; $('kuma').appendChild(f);
+}
+relogio(); setInterval(relogio, 1000);
+previsao(); setInterval(previsao, 900000);
+cotacoes(); setInterval(cotacoes, 300000);
+</script>
+</body>
+</html>
